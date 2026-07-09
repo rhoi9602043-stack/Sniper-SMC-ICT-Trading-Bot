@@ -7,7 +7,7 @@ from vpin_engine import VPINEngine
 from hurst_engine import HurstEngine
 OPENROUTER_API_KEY = ""
 OPENROUTER_MODEL = "meta-llama/llama-3.1-70b-instruct"
-GEMINI_API_KEY = "
+GEMINI_API_KEY = ""
 APPDATA = os.environ.get("APPDATA", "")
 TERMINAL_HASH = "D0E8209F77C8CF37AD8BF550E51FF075"
 TRADING_BOT = Path("C:/Trading_Bot")
@@ -86,6 +86,20 @@ def requests_post(url, headers=None, body=None, timeout=15):
             return json.loads(resp.read().decode("utf-8"))
     except Exception:
         return None
+def atomic_write(file_path: Path, content: str, encoding: str = "ascii"):
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_file = file_path.with_name(f"{file_path.name}.tmp")
+    try:
+        temp_file.write_text(content, encoding=encoding)
+        os.replace(temp_file, file_path)
+    except Exception as e:
+        if temp_file.exists():
+            try:
+                temp_file.unlink()
+            except Exception:
+                pass
+        raise e
+
 def openrouter_analyze_news(news_title):
     if not OPENROUTER_API_KEY or OPENROUTER_API_KEY == "INSERT_YOUR_OPENROUTER_KEY_HERE":
         print("[WARN] OPENROUTER_API_KEY not set.")
@@ -105,18 +119,16 @@ def openrouter_analyze_news(news_title):
         print(f"[ERROR] OpenRouter API failed: {e}")
     return 0.0
 def write_news_bias(value, vpin=None, hurst=None):
-    TRADING_BOT.mkdir(parents=True, exist_ok=True)
-    MQL5_FILES.mkdir(parents=True, exist_ok=True)
     payload = {"bias": round(value, 2)}
     if vpin is not None: payload["vpin"] = round(vpin, 4)
     if hurst is not None: payload["hurst"] = round(hurst, 4)
     content = json.dumps(payload)
     try:
-        NEWS_BIAS_FILE.write_text(content, encoding="ascii")
+        atomic_write(NEWS_BIAS_FILE, content, encoding="ascii")
         print(f"[BRIDGE] Wrote: {content}")
-        (MQL5_FILES / "g_news_bias.txt").write_text(content, encoding="ascii")
-        NEWS_SIGNAL_FILE.write_text("0", encoding="ascii")
-        (MQL5_FILES / "news_signal.txt").write_text("0", encoding="ascii")
+        atomic_write(MQL5_FILES / "g_news_bias.txt", content, encoding="ascii")
+        atomic_write(NEWS_SIGNAL_FILE, "0", encoding="ascii")
+        atomic_write(MQL5_FILES / "news_signal.txt", "0", encoding="ascii")
     except Exception as e:
         print(f"[ERROR] Failed to write bridge file: {e}")
 def read_current_bridge_state():
@@ -163,8 +175,7 @@ def gemini_weekly_analysis():
             result = json.loads(resp.read().decode("utf-8"))
         text = result["candidates"][0]["content"]["parts"][0]["text"] if "results" in result and result.get("results") else (result["candidates"][0]["content"]["parts"][0]["text"] if "candidates" in result and result["candidates"] else "No analysis.")
         report = "="*60 + f"\nWEEKLY AI REPORT\nGenerated: {datetime.now().strftime('%Y-%m-%d %H:%M')}\n" + "="*60 + "\n\n" + summary + "\n" + "-"*40 + "\nOPTIMIZATION SUGGESTIONS:\n" + text + "\n" + "="*60 + "\n"
-        TRADING_BOT.mkdir(parents=True, exist_ok=True)
-        WEEKLY_REPORT_FILE.write_text(report, encoding="utf-8")
+        atomic_write(WEEKLY_REPORT_FILE, report, encoding="utf-8")
         print(f"[WEEKLY] Report written.")
     except Exception as e:
         print(f"[WEEKLY] Gemini API failed: {e}")
