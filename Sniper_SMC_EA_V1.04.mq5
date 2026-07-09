@@ -361,6 +361,118 @@ void RefreshNewsFileIfDue()
       TimeLocal() - m_lastNewsFileCheck >= InpNewsRefreshSeconds)
       CheckNewsFile();
   }
+
+//+------------------------------------------------------------------+
+//| Helper to scan double values from JSON content                   |
+//+------------------------------------------------------------------+
+double GetJsonDoubleValue(string json, string key, double default_val)
+  {
+   // Search for the key inside double quotes, e.g. "bias"
+   string search_key = "\"" + key + "\"";
+   int key_pos = StringFind(json, search_key);
+   if(key_pos < 0)
+     {
+      // Fallback search without quotes
+      key_pos = StringFind(json, key);
+      if(key_pos < 0)
+         return default_val;
+     }
+
+   // Find the colon ':' after the key
+   int colon_pos = StringFind(json, ":", key_pos + StringLen(key));
+   if(colon_pos < 0)
+      return default_val;
+
+   // Extract the substring after the colon
+   int start_pos = colon_pos + 1;
+   int len = StringLen(json);
+
+   // Skip spaces, tabs, colons
+   while(start_pos < len)
+     {
+      ushort ch = StringGetCharacter(json, start_pos);
+      if(ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == ':')
+         start_pos++;
+      else
+         break;
+     }
+
+   // Find the end of the numeric value (terminated by comma, closing brace, space, etc.)
+   int end_pos = start_pos;
+   while(end_pos < len)
+     {
+      ushort ch = StringGetCharacter(json, end_pos);
+      if((ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || ch == '+')
+         end_pos++;
+      else
+         break;
+     }
+
+   if(end_pos == start_pos)
+      return default_val;
+
+   string val_str = StringSubstr(json, start_pos, end_pos - start_pos);
+   return StringToDouble(val_str);
+  }
+
+//+------------------------------------------------------------------+
+//| Read news bias, VPIN, and Hurst values from Python bridge JSON  |
+//+------------------------------------------------------------------+
+void ReadNewsBiasFromFile()
+  {
+   ResetLastError();
+   int hFile = FileOpen(InpNewsBiasFile, FILE_READ | FILE_SHARE_READ | FILE_TXT | FILE_ANSI);
+   if(hFile == INVALID_HANDLE)
+      return;
+
+   // Check file age for staleness guard
+   datetime last_mod = (datetime)FileGetInteger(hFile, FILE_MODIFY_DATE);
+   if(TimeLocal() - last_mod > InpBiasMaxAgeSeconds)
+     {
+      m_gNewsBias = 0.0;
+      m_gVpin = 0.5;
+      m_gHurst = 0.5;
+      FileClose(hFile);
+      return;
+     }
+
+   string content = "";
+   while(!FileIsEnding(hFile))
+     {
+      content += FileReadString(hFile);
+     }
+   FileClose(hFile);
+
+   StringTrimLeft(content);
+   StringTrimRight(content);
+
+   if(StringLen(content) == 0)
+      return;
+
+   // Parse fields using our JSON scanning helper
+   m_gNewsBias = GetJsonDoubleValue(content, "bias", m_gNewsBias);
+   m_gVpin     = GetJsonDoubleValue(content, "vpin", m_gVpin);
+   m_gHurst    = GetJsonDoubleValue(content, "hurst", m_gHurst);
+  }
+
+//+------------------------------------------------------------------+
+//| Write tick feed for Python bridge (VPIN + Hurst)                 |
+//+------------------------------------------------------------------+
+void WriteTickFeedForBridge()
+  {
+   MqlTick last_tick;
+   if(!SymbolInfoTick(_Symbol, last_tick))
+      return;
+
+   int fileHandle = FileOpen("tick_feed.txt", FILE_WRITE | FILE_SHARE_READ | FILE_TXT | FILE_ANSI);
+   if(fileHandle != INVALID_HANDLE)
+     {
+      string content = DoubleToString(last_tick.bid, _Digits) + "," + DoubleToString((double)last_tick.tick_volume, 0);
+      FileWriteString(fileHandle, content);
+      FileClose(fileHandle);
+     }
+  }
+
 //+------------------------------------------------------------------+
 //| Trade result logger (CSV)                                         |
 //+------------------------------------------------------------------+
